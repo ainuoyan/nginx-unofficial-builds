@@ -1,11 +1,24 @@
 #!/bin/sh
 set -eu
-apk add --no-cache build-base linux-headers openssl-dev openssl-libs-static pcre2-dev pcre2-static zlib-dev zlib-static curl
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+keyring=${NGINX_SIGNING_KEYS:-"$script_dir/../keys/nginx_signing.asc"}
+apk add --no-cache build-base linux-headers openssl-dev openssl-libs-static pcre2-dev pcre2-static zlib-dev zlib-static curl gnupg
 version=$1
 arch=$(uname -m)
 name=nginx-$version-linux-$arch
-cd "$(mktemp -d)"
+workdir=$(mktemp -d)
+cd "$workdir"
 curl -fsSLO --retry 3 "https://nginx.org/download/nginx-$version.tar.gz"
+curl -fsSLO --retry 3 "https://nginx.org/download/nginx-$version.tar.gz.asc"
+[ -r "$keyring" ]
+GNUPGHOME="$workdir/gnupg"
+mkdir -p "$GNUPGHOME"
+chmod 700 "$GNUPGHOME"
+export GNUPGHOME
+trap 'rm -rf "$GNUPGHOME"' EXIT
+gpg --batch --import "$keyring"
+gpg --batch --verify "nginx-$version.tar.gz.asc" "nginx-$version.tar.gz"
+rm -rf "$GNUPGHOME"
 tar xzf "nginx-$version.tar.gz"
 cd "nginx-$version"
 ./configure --group=nogroup --with-ld-opt=-static --with-http_realip_module --with-http_ssl_module --with-http_v2_module --with-stream --with-stream_ssl_module --with-threads
