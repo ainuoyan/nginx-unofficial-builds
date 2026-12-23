@@ -20,7 +20,16 @@ cd nginx-<版本>-linux-<架构>
 
 ### Linux 部署
 
-校验并解压安装包后，在包目录执行以下脚本。需要 Linux、Bash、flock 和 pgrep；注册服务需要 systemd。默认提示为英文，各入口均支持 `--lang zh` 和 `--help`。
+部署脚本以 `root` 权限运行，会校验安装包目录（含直到 `/` 的完整路径链）及包内关键文件均属于 `root`、非符号链接、无组/其他用户写权限且无扩展 ACL。请勿在 `/tmp` 或普通用户目录下直接执行，校验后请解压到 `root` 拥有的目录：
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+sudo install -d -m 0755 /opt/nginx-stage
+sudo tar xzf nginx-<版本>-linux-<架构>.tar.gz -C /opt/nginx-stage --no-same-owner
+cd /opt/nginx-stage/nginx-<版本>-linux-<架构>
+```
+
+进入解压后的包目录执行以下脚本。需要 Linux、Bash、flock 和 pgrep；注册服务需要 systemd。默认提示为英文，各入口均支持 `--lang zh` 和 `--help`。
 
 | 操作 | 命令 |
 |---|---|

@@ -1,6 +1,10 @@
 # Shared by the three package entry points.
 set -euo pipefail
-pkg=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+unset CDPATH ENV BASH_ENV
+umask 022
+pkg=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 prefix=/usr/local/nginx
 bin=$prefix/sbin/nginx
 state=$prefix/.unofficial-build
@@ -14,6 +18,17 @@ argument_error=()
 
 say() { if [[ $lang == zh ]]; then echo "$2"; else echo "$1"; fi; }
 fail() { say "$1" "$2" >&2; exit 1; }
+check_trusted_path() {
+    local path=$1 owner perms ls_out ls_mode
+    [[ ! -L $path ]] || fail "Unexpected symbolic link: $path" "路径为符号链接：$path"
+    [[ -e $path ]] || fail "Missing required path: $path" "缺少必要路径：$path"
+    owner=$(stat -c %u -- "$path")
+    perms=$(stat -c %a -- "$path")
+    ls_out=$(LC_ALL=C ls -ld -- "$path")
+    ls_mode=${ls_out%% *}
+    [[ $owner == 0 && $((8#$perms & 022)) == 0 && $ls_mode != *+* ]] ||
+        fail "Untrusted staging path: $path" "暂存路径不可信：$path"
+}
 while (( $# )); do
     case "$1" in
         --lang) shift; lang=${1:-}; [[ $lang == en || $lang == zh ]] || fail 'Use --lang en|zh' '请使用 --lang en|zh' ;;
@@ -42,6 +57,14 @@ if "$help"; then
     exit 0
 fi
 [[ $(uname -s) == Linux && $EUID == 0 ]] || fail 'Run as root on Linux.' '请在 Linux 上以 root 运行。'
+cur=$pkg
+while true; do
+    check_trusted_path "$cur"
+    [[ $cur == / ]] && break
+    cur=$(dirname -- "$cur")
+done
+check_trusted_path "$pkg/deploy.bash"
+check_trusted_path "$pkg/nginx.service"
 exec 9>/run/nginx-unofficial-builds.lock
 flock -n 9 || fail 'Another deployment is running.' '另一个部署正在运行。'
 # Never follow installation or ownership-marker symlinks during privileged mutations.
@@ -90,6 +113,9 @@ if [[ $operation == uninstall ]]; then
     exit 0
 fi
 
+check_trusted_path "$pkg/ARCH"
+check_trusted_path "$pkg/sbin"
+check_trusted_path "$pkg/sbin/nginx"
 read -r arch < "$pkg/ARCH"
 [[ $(uname -m) == "$arch" ]] || fail "Package architecture: $arch" "安装包架构：$arch"
 "$pkg/sbin/nginx" -v
@@ -109,9 +135,13 @@ if [[ $operation == install && -d $prefix ]]; then
     [[ -f $prefix/conf/nginx.conf ]] || fail 'Missing existing nginx.conf.' '未找到现有 nginx.conf。'
 fi
 mkdir -p "$prefix/sbin"
+chmod go-w -- "$prefix" "$prefix/sbin"
 if [[ $operation == install ]] && ! "$adopt"; then
+    check_trusted_path "$pkg/conf"
+    check_trusted_path "$pkg/html"
     cp -R "$pkg/conf" "$pkg/html" "$prefix/"
-    mkdir -p "$prefix/logs"
+    chmod -R go-w -- "$prefix/conf" "$prefix/html"
+    install -d -m 0755 "$prefix/logs"
 fi
 "$pkg/sbin/nginx" -t
 if [[ $operation == update ]] && cmp -s "$pkg/sbin/nginx" "$bin"; then
@@ -140,7 +170,8 @@ if [[ $operation == install ]]; then
         fi
         mode=systemd
     fi
-    printf '%s\n' "$mode" > "$state"
+    printf '%s\n' "$mode" > "$tmp/state"
+    install -m 0644 "$tmp/state" "$state"
 elif "$active" && ! systemctl restart nginx.service; then
     restore_binary
     if systemctl restart nginx.service; then
