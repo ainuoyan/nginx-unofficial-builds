@@ -4,6 +4,7 @@ set -euxo pipefail
 prefix=/usr/local/nginx
 unit=/etc/systemd/system/nginx.service
 [[ ! -e $prefix && ! -e $unit && ! -L $unit ]]
+archive=$(realpath -- "$1")
 tmp=$(mktemp -d)
 stage=$(mktemp -d /root/nginx-deploy.XXXXXXXX)
 vendor=$(systemctl show -p FragmentPath --value nginx.service)
@@ -29,7 +30,7 @@ if [[ -n $vendor ]]; then
     fi
     systemctl daemon-reload
 fi
-tar -xf "$1" -C "$stage" --no-same-owner
+tar -xf "$archive" -C "$stage" --no-same-owner
 pkg_dir=("$stage"/nginx-*-linux-*)
 cd "${pkg_dir[0]}"
 reject() { if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi; }
@@ -52,7 +53,7 @@ done
 
 # Verify untrusted staging-tree rejection before sourcing deploy.bash or running sbin/nginx.
 mkdir -p "$tmp/untrusted-parent"
-tar -xf "$1" -C "$tmp/untrusted-parent" --no-same-owner
+tar -xf "$archive" -C "$tmp/untrusted-parent" --no-same-owner
 untrusted_pkg=("$tmp/untrusted-parent"/nginx-*-linux-*)
 printf 'touch "%s/sourced.ran"\n' "$tmp" > "${untrusted_pkg[0]}/deploy.bash"
 for script in install update uninstall; do
